@@ -1,25 +1,33 @@
+### :warning: Important Security Notice
+
+> To enhance the security of your applications using the `ibm-appconfiguration-js-client-sdk`, it is strongly recommended to use an **encrypted APIKey** instead of the plain APIKey in the init method. This change is vital to prevent exposure of sensitive credentials when users inspect your web application. If you are already using a plain APIKey, please update your application to generate and use the encrypted APIKey as per the steps mentioned [here](./README_APIKEY_ENCRYPTION.md).
+
 # IBM App Configuration JavaScript Client SDK
 IBM Cloud App Configuration JavaScript Client SDK is used to perform feature flag and property evaluation in web applications based on the configuration on IBM Cloud App Configuration service.
 
 ## Table of Contents
 
-- [Overview](#overview)
-- [Installation](#installation)
-- [Initialize SDK](#initialize-sdk)
-- [Client in Restricted network case](#client-in-restricted-network-case)
-- [Get single feature](#get-single-feature)
-- [Get all features](#get-all-features)
-- [Evaluate a feature](#evaluate-a-feature)
-- [Track metrics (Guarded rollout)](#track-metrics-guarded-rollout)
-  - [Example: Evaluating and tracking a guarded feature](#example-evaluating-and-tracking-a-guarded-feature)
-- [Get single property](#get-single-property)
-- [Get all properties](#get-all-properties)
-- [Evaluate a property](#evaluate-a-property)
-- [Logging](#logging)
-- [Supported Data types](#supported-data-types)
-- [Set listener for feature and property data changes](#set-listener-for-feature-and-property-data-changes)
-- [Examples](#examples)
-- [License](#license)
+- [IBM App Configuration JavaScript Client SDK](#ibm-app-configuration-javascript-client-sdk)
+  - [Table of Contents](#table-of-contents)
+  - [Overview](#overview)
+  - [Browser Compatibility](#browser-compatibility)
+  - [Installation](#installation)
+  - [Initialize SDK](#initialize-sdk)
+    - [Client in Restricted network case](#client-in-restricted-network-case)
+  - [Get single feature](#get-single-feature)
+  - [Get all features](#get-all-features)
+  - [Evaluate a feature](#evaluate-a-feature)
+  - [Track metrics (Guarded rollout)](#track-metrics-guarded-rollout)
+    - [Example: Evaluating and tracking a guarded feature](#example-evaluating-and-tracking-a-guarded-feature)
+  - [Flush pending records](#flush-pending-records)
+  - [Get single property](#get-single-property)
+  - [Get all properties](#get-all-properties)
+  - [Evaluate a property](#evaluate-a-property)
+  - [Logging](#logging)
+  - [Supported Data types](#supported-data-types)
+  - [Set listener for feature and property data changes](#set-listener-for-feature-and-property-data-changes)
+  - [Examples](#examples)
+  - [License](#license)
 
 ## Overview
 
@@ -56,7 +64,7 @@ Initialize the sdk to connect with your App Configuration service instance.
 ```JS
 const region = AppConfiguration.REGION_US_SOUTH;
 const guid = '<guid>';
-const apikey = '<apikey>';
+const apikey = '<encrypted_apikey>';
 
 const collectionId = 'airlines-webapp';
 const environmentId = 'dev';
@@ -116,13 +124,14 @@ where,
 - **region** : Region name where the App Configuration service instance is created.
   See list of supported locations [here](https://cloud.ibm.com/catalog/services/app-configuration). Eg:- `us-south`, `au-syd` etc.
 - **guid** : Instance ID of the App Configuration service. Obtain it from the service credentials section of the App Configuration dashboard.
-- **apikey** : ApiKey of the App Configuration service. Obtain it from the service credentials section of the App Configuration dashboard.
+- **apikey** : The encrypted APIKey generated as described [here](./README_APIKEY_ENCRYPTION.md).
 - **collectionId**: ID of the collection created in App Configuration service instance under the **Collections** section.
 - **environmentId**: ID of the environment created in App Configuration service instance under the **Environments** section.
 
 :red_circle: **Important** :red_circle:
 
-Ensure to create the service credentials of the role **`Client SDK`** for using with the JavaScript SDK. API key of the **`Client SDK`** role has minimal access permissions that are suitable to use in browser based applications.
+Always use the encrypted APIKey to avoid exposing sensitive information.<br>
+Ensure that you create the service credentials with the **`Client SDK`** role, as it has the minimal access permissions that are suitable to use in browser-based applications.
 
 ## Get single feature
 
@@ -171,17 +180,27 @@ When a feature flag is configured with a **Guarded Rollout** in the IBM Cloud Ap
 
 In the App Configuration dashboard, metrics are associated with an **Event Key** (the event identifier configured for that feature flag's metric).
 
-Use the `feature.track(eventKey, entityId)` method to record a metric event for an entity.
+Use the `feature.track(eventKey, entityId, entityAttributes)` method to record a metric event for an entity.
 
 ```javascript
 const eventKey = 'checkout_click'; // The event key configured for the metric in App Configuration service
 const entityId = 'john_doe';
+const entityAttributes = {
+  city: 'Bangalore',
+  country: 'India',
+};
 
-feature.track(eventKey, entityId);
+feature.track(eventKey, entityId, entityAttributes);
 ```
 
 - `eventKey`: A string identifying the event, as configured for the metric in the App Configuration service instance (e.g. `'checkout_click'`, `'purchase_completed'`).
 - `entityId`: Id of the Entity. This string identifier must match the `entityId` used when evaluating the feature flag with `getCurrentValue()`.
+- `entityAttributes`: A JSON object consisting of the attribute name and their values that defines the specified entity. This is an optional parameter. Pass the same values that you used for `getCurrentValue()`. The SDK uses the attributes to determine which targeting rule serves the entity:
+  - The attributes match a targeting rule with a guarded rollout: the metric is recorded for that rule.
+  - The attributes match a targeting rule that does not have a guarded rollout: no metric is recorded.
+  - No attributes are passed, or they match no targeting rule: the metric is recorded for the guarded rollout of the feature flag, if it has one.
+
+**Note:** If the guarded rollout is configured on a targeting rule, `entityAttributes` is required. Without it, no metric is recorded.
 
 ### Example: Evaluating and tracking a guarded feature
 
@@ -202,7 +221,7 @@ const featureValue = feature.getCurrentValue(entityId, entityAttributes);
 // ...
 
 // 3. When the user performs the event (e.g. clicks the checkout button), track it
-feature.track('checkout_click', entityId);
+feature.track('checkout_click', entityId, entityAttributes);
 ```
 
 ## Flush pending records
@@ -252,6 +271,14 @@ const propertyValue = property.getCurrentValue(entityId, entityAttributes);
 ```
 - entityId: Id of the Entity. This will be a string identifier related to the Entity against which the property is evaluated. For example, an entity might be an instance of an app that runs on a mobile device, or a user accessing the web application. For any entity to interact with App Configuration, it must provide a unique entity ID.
 - entityAttributes: A JSON object consisting of the attribute name and their values that defines the specified entity. This is an optional parameter if the property is not configured with any targeting definition. If the targeting is configured, then entityAttributes should be provided for the rule evaluation. An attribute is a parameter that is used to define a segment. The SDK uses the attribute values to determine if the specified entity satisfies the targeting rules, and returns the appropriate property value.
+
+## Logging
+
+Set the logging level to one of 'debug' | 'info' | 'warning' | 'error'. The default logging level is `info`.
+
+```javascript
+appConfigClient.setLogLevel('debug');
+```
 
 ## Supported Data types
 
