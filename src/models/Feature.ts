@@ -212,22 +212,6 @@ export default class Feature {
             return;
         }
 
-        if (this.experiment?.experiment_status === 'RUNNING') {
-            if (!Object.prototype.hasOwnProperty.call(this.metric_map, eventKey)) {
-                logger.warning(`The event key:${eventKey} was not found in this feature:${this.feature_id}`);
-                return;
-            }
-            Analytics.getInstance().addMetric({
-                experiment_id: this.experiment.experiment_id,
-                iteration_id: this.experiment.iteration.iteration_id,
-                feature_id: this.feature_id,
-                entity_id: entityId,
-                event_key: eventKey,
-                metrics: this.metric_map[eventKey]
-            }, EventType.EXPERIMENT_METRIC);
-            return;
-        }
-
         let rolloutId: string | null;
         let percentage: number;
         let metricMap: { [eventKey: string]: IFeatureMetric[] };
