@@ -27,7 +27,7 @@ import Metering from './utils/metering';
 const configurationHandlerInstance = ConfigurationHandler.getInstance();
 const metering = Metering.getInstance();
 let overrideServiceUrl: string;
-let isRestrictedNetwork: boolean = false;
+let isRestrictedNetwork = false;
 
 export default class AppConfiguration {
     private static instance: AppConfiguration;
@@ -50,7 +50,7 @@ export default class AppConfiguration {
 
     /**
      * Initialize the sdk to connect with your App Configuration service instance.
-     * 
+     *
      * The method throws {@link Error} if any of the params are missing or invalid.
      *
      * @param {string} region - REGION name where the App Configuration service instance is created.
@@ -74,11 +74,11 @@ export default class AppConfiguration {
 
     /**
      * Sets the context of the SDK.
-     * 
+     *
      * throws {@link Error} if {@link init} is not performed before calling this method.
-     * 
+     *
      * throws {@link Error} if `collectionId` is not passed or invalid.
-     * 
+     *
      * throws {@link Error} if `environmentId` is not passed or invalid.
      *
      * @param {string} collectionId - Id of the collection created in App Configuration service instance.
@@ -110,7 +110,7 @@ export default class AppConfiguration {
      * throws {@link Error} if the featureId does not exists or invalid.
      *
      * throws {@link Error} if called before SDK is initialised.
-     * 
+     *
      * @param {string} featureId - The Feature flag Id.
      * @return {*}  {@link Feature} object.
      * @memberof AppConfiguration
@@ -137,9 +137,9 @@ export default class AppConfiguration {
 
     /**
      * Returns the {@link Property} object with the details of the property specified by the `propertyId`.
-     * 
+     *
      * throws {@link Error} if the propertyId does not exists or invalid.
-     * 
+     *
      * throws {@link Error} if called before SDK is initialised.
      *
      * @param {string} propertyId
@@ -201,6 +201,14 @@ export default class AppConfiguration {
     }
 
     /**
+     * Configures this SDK to connect to relay proxy
+     * @param {string} url - the base url of relay proxy
+     */
+    public static setRelayProxyEndpoint(url: string) {
+        AppConfiguration.overrideServiceUrl(url);
+    }
+
+    /**
      * @internal
      *
      * Override the default App Configuration URL. This method should be invoked before the SDK initialization.
@@ -237,7 +245,7 @@ export default class AppConfiguration {
      * Get the instance of {@link AppConfiguration}.
      *
      * @static
-     * @return {*} 
+     * @return {*}
      * @memberof AppConfiguration
      */
     public static getInstance() {

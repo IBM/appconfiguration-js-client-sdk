@@ -69,6 +69,8 @@ export default class Feature {
 
     private segment_rules: IFeatureSegmentRule[];
 
+    private sorted_rules: FeatureSegmentRule[];
+
     private enabled: boolean;
 
     private rollout_percentage: number;
@@ -107,6 +109,7 @@ export default class Feature {
         this.rollout_percentage = rollout_percentage;
         this.segment_rules = [];
         for (const element of segment_rules) this.segment_rules.push(new FeatureSegmentRule(element));
+        this.sorted_rules = (this.segment_rules as FeatureSegmentRule[]).slice().sort((a, b) => a.getOrder() - b.getOrder());
         this.rollout_type = rollout_type;
         this.rollout_id = rollout_id;
         this.metric_map = metric_map || metrics.reduce((map: { [eventKey: string]: IFeatureMetric[] }, metric) => {
@@ -183,55 +186,77 @@ export default class Feature {
         return this.metric_map;
     }
 
-    public track(eventKey: string, entityId: string): void {
-        if (typeof entityId !== 'string' || entityId.trim() === '') {
-            logger.warning('track: entityId must be a non-empty string');
-            return;
-        }
+    /**
+     * Records a metric event for a feature flag configured with a guarded rollout.
+     *
+     * @param {string} eventKey - The event key configured for the metric in the App Configuration service.
+     * @param {string} entityId - Id of the Entity. Use the same value passed to `getCurrentValue`.
+     * @param {{ [x: string]: any; }} entityAttributes - Optional. The same attributes passed to `getCurrentValue`.
+     * If they match a targeting rule, the metric is recorded only when that rule has a guarded rollout.
+     * If they are not provided or match no rule, the guarded rollout of the feature flag is used.
+     * Required when the guarded rollout is configured on a targeting rule.
+     * @memberof Feature
+     */
+    public track(eventKey: string, entityId: string, entityAttributes?: { [x: string]: any; }): void {
         if (typeof eventKey !== 'string' || eventKey.trim() === '') {
-            logger.warning('track: eventKey must be a non-empty string');
+            logger.error('track: eventKey must be a non-empty string');
+            return;
+        }
+        if (typeof entityId !== 'string' || entityId.trim() === '') {
+            logger.error('track: entityId must be a non-empty string');
+            return;
+        }
+        if (entityAttributes !== undefined && entityAttributes !== null
+            && (typeof entityAttributes !== 'object' || Array.isArray(entityAttributes))) {
+            logger.error('track: entityAttributes must be an object');
             return;
         }
 
-        // Resolve metric map: check segment-rule metric_maps first, then fall back to feature-level.
-        let resolvedMetricMap: { [eventKey: string]: IFeatureMetric[] } | undefined;
-        for (const rule of this.segment_rules) {
-            const segRule = new FeatureSegmentRule(rule);
-            if (segRule.metric_map && Object.prototype.hasOwnProperty.call(segRule.metric_map, eventKey)) {
-                resolvedMetricMap = segRule.metric_map as { [eventKey: string]: IFeatureMetric[] };
-                break;
+        let rolloutId: string | null;
+        let percentage: number;
+        let metricMap: { [eventKey: string]: IFeatureMetric[] };
+        const rule = entityAttributes ? this.getMatchedSegmentRule(entityAttributes) : undefined;
+        if (rule) {
+            if (rule.getRolloutType() !== Constants.GUARDED) {
+                logger.warning(`The targeting rule matched for the feature:${this.feature_id} is not configured for guarded rollout`);
+                return;
             }
-        }
-        if (resolvedMetricMap === undefined) {
-            resolvedMetricMap = this.metric_map;
-        }
-
-        if (!resolvedMetricMap || !Object.prototype.hasOwnProperty.call(resolvedMetricMap, eventKey)) {
-            logger.warning(`The event key:${eventKey} was not found in this feature and its segment rules:${this.feature_id}`);
-            return;
-        }
-        const metrics = resolvedMetricMap[eventKey];
-        let rolloutId: string | null = null;
-        let percentage = 0;
-        const guardedRule = this.segment_rules.find((rule) => rule.rollout_type === Constants.GUARDED);
-        if (this.rollout_type === Constants.GUARDED) {
+            rolloutId = rule.getRolloutId();
+            percentage = Number(rule.getRolloutPercentage());
+            metricMap = rule.getMetricMap();
+        } else {
+            if (this.rollout_type !== Constants.GUARDED) {
+                logger.warning(`The feature:${this.feature_id} is not configured for guarded rollout`);
+                return;
+            }
             rolloutId = this.rollout_id;
             percentage = this.rollout_percentage;
-        } else if (guardedRule) {
-            rolloutId = guardedRule.rollout_id || null;
-            percentage = guardedRule.rollout_percentage === Constants.DEFAULT_ROLLOUT_PERCENTAGE
-                ? this.rollout_percentage : Number(guardedRule.rollout_percentage);
+            metricMap = this.metric_map;
         }
         if (!rolloutId) {
-            logger.warning('This feature or any of its segment rules is not configured for guarded rollout');
+            logger.warning(`The guarded rollout of the feature:${this.feature_id} has no rollout id`);
+            return;
+        }
+        if (!Object.prototype.hasOwnProperty.call(metricMap, eventKey)) {
+            logger.warning(`The event key:${eventKey} was not found in the guarded rollout of the feature:${this.feature_id}`);
             return;
         }
         const normalized = getNormalizedValue([entityId, this.feature_id, rolloutId].join(':'));
         const valueServed = normalized < percentage ? 'target' : normalized < 2 * percentage ? 'original' : null;
         if (valueServed) {
-            const metric: AnalyticsMetric = { rollout_id: rolloutId, entity_id: entityId, event_key: eventKey, metrics, value_served: valueServed };
+            const metric: AnalyticsMetric = { rollout_id: rolloutId, entity_id: entityId, event_key: eventKey, metrics: metricMap[eventKey], value_served: valueServed };
             Analytics.getInstance().addMetric(metric, EventType.GUARDED_METRIC);
         }
+    }
+
+    /**
+     * Returns the first targeting rule (by order) with a segment that the entity attributes satisfy.
+     * Does not compute any rollout, analytics or metering.
+     */
+    private getMatchedSegmentRule(entityAttributes: { [x: string]: any; }): FeatureSegmentRule | undefined {
+        if (Object.keys(entityAttributes).length === 0) return undefined;
+        return this.sorted_rules.find((rule) => rule.getRules()
+            .some((level) => level.segments.some((segmentId) => this.evaluateSegment(segmentId, entityAttributes))));
     }
 
     private addGuardedEvaluation(rolloutId: string | null, entityId: string, percentage: number, normalized: number): void {
@@ -375,7 +400,7 @@ export default class Feature {
                                         }
                                     } else {
                                         // manual rollout
-                                        segmentLevelRolloutPercentage = segmentRule.rollout_percentage === Constants.DEFAULT_ROLLOUT_PERCENTAGE ? this.rollout_percentage : segmentRule.rollout_percentage as number;
+                                        segmentLevelRolloutPercentage = segmentRule.rollout_percentage === Constants.DEFAULT_ROLLOUT_PERCENTAGE && segmentRule.rollout_type !== Constants.GUARDED ? this.rollout_percentage : segmentRule.rollout_percentage as number;
                                     }
                                     // check whether the entityId is eligible for segment rollout
                                     const normalized = this.getNormalizedForRule(segmentRuleObj, entityId);
@@ -424,7 +449,7 @@ export default class Feature {
         return resultDict;
     }
 
-    private evaluateSegment(segmentId: string, entityAttributes: { [x: string]: any; }): boolean {
+    public evaluateSegment(segmentId: string, entityAttributes: { [x: string]: any; }): boolean {
         const segment = getCacheInstance().segments;
         if (Object.prototype.hasOwnProperty.call(segment, segmentId)) {
             return segment[segmentId].evaluateRule(entityAttributes);

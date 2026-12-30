@@ -118,6 +118,10 @@ export default class FeatureSegmentRule {
         return this.rollout_type || Constants.MANUAL;
     }
 
+    public getMetricMap(): { [eventKey: string]: IFeatureSegmentRuleMetric[] } {
+        return this.metric_map || {};
+    }
+
     public getRolloutConfiguration(): RolloutConfiguration | undefined {
         return this.rollout_configuration;
     }
